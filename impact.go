@@ -1,12 +1,16 @@
-// Copyright (c) 2026 thorsphere.
-// All Rights Reserved. Use is governed by the Functional Source License v1.1
-// (FSL-1.1-ALv2) that can be found in the LICENSE file.
+// Required Notice: Copyright (c) 2026 thorsphere (https://thorsphere.com)
+//
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Use is governed by the PolyForm Noncommercial License 1.0.0 that can be
+// found in the LICENSE.md file. Any use not permitted by the license requires a separate license.
+
 package tstrading
 
 // ImpactLevel represents the expected market impact of an economic event.
+// Its zero value is ImpactUnknown.
 type ImpactLevel int
 
-// Define constants for the different impact levels.
+// ImpactUnknown, ImpactLow, ImpactMedium, and ImpactHigh are the supported impact levels.
 const (
 	ImpactUnknown ImpactLevel = iota // iota starts at 0, so ImpactUnknown = 0
 	ImpactLow                        // ImpactLow = 1
@@ -14,8 +18,9 @@ const (
 	ImpactHigh                       // ImpactHigh = 3
 )
 
-// String returns a string representation of the ImpactLevel.
+// String returns the lowercase label for i, or "unknown" for an unrecognized value.
 func (i ImpactLevel) String() string {
+	// Select the display label without changing the numeric impact value.
 	switch i {
 	case ImpactLow:
 		return "low" // Return "low" for ImpactLow
