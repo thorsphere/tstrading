@@ -281,12 +281,12 @@ func TestGenerateDocIDEncoding(t *testing.T) {
 		event tstrading.Event // The input to GenerateDocID.
 		key   string          // The expected bytes before hashing.
 	}{
-		{"UID contains delimiter", tstrading.Event{ExternalUID: "vendor|123", Source: "feed"}, "tstrading:docid:v2:uid:10:vendor|1234:feed"},
-		{"source contains delimiter", tstrading.Event{ExternalUID: "vendor", Source: "123|feed"}, "tstrading:docid:v2:uid:6:vendor8:123|feed"},
-		{"country contains delimiter", tstrading.Event{Time: stamp, Country: "US|GDP", Name: "Growth"}, "tstrading:docid:v2:fallback:20:2026-07-05T08:30:00Z6:US|GDP6:Growth"},
-		{"name contains delimiter", tstrading.Event{Time: stamp, Country: "US", Name: "GDP|Growth"}, "tstrading:docid:v2:fallback:20:2026-07-05T08:30:00Z2:US10:GDP|Growth"},
-		{"Unicode UID and empty source", tstrading.Event{ExternalUID: "é:日"}, "tstrading:docid:v2:uid:6:é:日0:"},
-		{"empty country and Unicode name", tstrading.Event{Time: stamp, Name: "日"}, "tstrading:docid:v2:fallback:20:2026-07-05T08:30:00Z0:3:日"},
+		{"UID contains delimiter", tstrading.Event{ExternalUID: "vendor|123", Source: "feed"}, "tstrading:docid:v1:uid:10:vendor|1234:feed"},
+		{"source contains delimiter", tstrading.Event{ExternalUID: "vendor", Source: "123|feed"}, "tstrading:docid:v1:uid:6:vendor8:123|feed"},
+		{"country contains delimiter", tstrading.Event{Time: stamp, Country: "US|GDP", Name: "Growth"}, "tstrading:docid:v1:fallback:20:2026-07-05T08:30:00Z6:US|GDP6:Growth"},
+		{"name contains delimiter", tstrading.Event{Time: stamp, Country: "US", Name: "GDP|Growth"}, "tstrading:docid:v1:fallback:20:2026-07-05T08:30:00Z2:US10:GDP|Growth"},
+		{"Unicode UID and empty source", tstrading.Event{ExternalUID: "é:日"}, "tstrading:docid:v1:uid:6:é:日0:"},
+		{"empty country and Unicode name", tstrading.Event{Time: stamp, Name: "日"}, "tstrading:docid:v1:fallback:20:2026-07-05T08:30:00Z0:3:日"},
 	} {
 		// Check each input independently through the public API.
 		t.Run(tc.name, func(t *testing.T) {
