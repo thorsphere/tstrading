@@ -1,13 +1,18 @@
-// Copyright (c) 2026 thorsphere.
-// All Rights Reserved. Use is governed by the Functional Source License v1.1
-// (FSL-1.1-ALv2) that can be found in the LICENSE file.
+// Required Notice: Copyright (c) 2026 thorsphere (https://thorsphere.com)
+//
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Use is governed by the PolyForm Noncommercial License 1.0.0 that can be
+// found in the LICENSE.md file. Any use not permitted by the license requires a separate license.
+
 package tstrading_test
 
-// Import standard library packages, tseventserver, tsfio and tserrs
+// Import packages.
 import (
-	"strings" // strings for building string output in tests
-	"testing" // testing for writing test cases
-	"time"    // time for working with time and dates
+	"crypto/sha256" // sha256 for hashing independent document key test vectors
+	"encoding/hex"  // hex for formatting the expected document IDs
+	"strings"       // strings for building string output in tests
+	"testing"       // testing for writing test cases
+	"time"          // time for working with time and dates
 
 	"github.com/thorsphere/lpstats"   // lpstats for utility functions to compare float pointers and format them as strings
 	"github.com/thorsphere/tserr"     // tserr for custom error handling
@@ -115,18 +120,30 @@ func TestEvents(t *testing.T) {
 	}
 }
 
-// TestWrongImpact tests the String method of the ImpactLevel type with an invalid impact level value
-// and expects the output to be "unknown".
-func TestWrongImpact(t *testing.T) {
-	var i tstrading.ImpactLevel = 99 // Invalid impact level
-	// The expected output for an invalid impact level should be "unknown"
-	expected := "unknown"
-	// Get the actual string representation of the impact level using the String method
-	actual := i.String()
-	// If the actual output does not match the expected output, fail the test with an error message
-	// indicating the mismatch
-	if actual != expected {
-		t.Fatal(tserr.EqualStr(&tserr.EqualStrArgs{Var: "ImpactLevel", Actual: actual, Want: expected}))
+// TestImpactLevelString checks the numeric impact values and their display labels.
+func TestImpactLevelString(t *testing.T) {
+	// Exercise the persisted values and an unsupported value.
+	for _, tc := range []struct {
+		name  string                // The expected display label.
+		level tstrading.ImpactLevel // The impact to render.
+		value int                   // The expected numeric value.
+	}{
+		{"unknown", tstrading.ImpactUnknown, 0},
+		{"low", tstrading.ImpactLow, 1},
+		{"medium", tstrading.ImpactMedium, 2},
+		{"high", tstrading.ImpactHigh, 3},
+		{"unknown", 99, 99},
+	} {
+		// Verify the numeric value independently of its label.
+		if int(tc.level) != tc.value {
+			// Report any change to the numeric contract.
+			t.Errorf("impact %q: value = %d, want %d", tc.name, int(tc.level), tc.value)
+		}
+		// Compare the rendered label with the expected text.
+		if got := tc.level.String(); got != tc.name {
+			// Report the actual label for this numeric value.
+			t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "ImpactLevel", Actual: got, Want: tc.name}))
+		}
 	}
 }
 
@@ -144,41 +161,71 @@ func TestStringNil1(t *testing.T) {
 	}
 }
 
-// TestNearEqual tests the NearEqual method of the Event struct by comparing two events that are nearly equal.
-func TestNearEqual(t *testing.T) {
-	// Define a sample event for testing purposes
-	ev1 := evNfp
-	ev2 := &tstrading.Event{
-		Name:        ev1.Name,
-		Description: ev1.Description,
-		Time:        ev1.Time,
-		Country:     ev1.Country,
-		Currency:    lpstats.CopyStrPtr(ev1.Currency),
-		Actual:      lpstats.CopyFloatPtr(ev1.Actual),
-		Estimate:    lpstats.CopyFloatPtr(ev1.Estimate),
-		Previous:    lpstats.CopyFloatPtr(ev1.Previous),
-		Unit:        lpstats.CopyStrPtr(ev1.Unit),
-		Precision:   ev1.Precision,
-		Change:      lpstats.CopyFloatPtr(ev1.Change),
-		ChangePct:   lpstats.CopyFloatPtr(ev1.ChangePct),
-		Surprise:    lpstats.CopyFloatPtr(ev1.Surprise),
-		SurprisePct: lpstats.CopyFloatPtr(ev1.SurprisePct),
-		Impact:      ev1.Impact,
-		Source:      ev1.Source,
-	}
-	// Check if the events are nearly equal
-	if !ev1.NearEqual(ev2) {
-		t.Fatal(tserr.Equal(&tserr.EqualArgs{X: ev1.String(), Y: ev2.String()}))
-	}
-	// Modify the actual value of the second event
-	ev2.Actual = lpstats.PtrFloat(*(ev2.Actual) + 1)
-	// Check if the events are not nearly equal
-	if ev1.NearEqual(ev2) {
-		t.Fatal(tserr.NotEqual(&tserr.NotEqualArgs{X: ev1.String(), Y: ev2.String()}))
+// TestEventStringInvalidText checks formatting when the header or a row is rejected.
+func TestEventStringInvalidText(t *testing.T) {
+	// Use a fixed offset to verify that a rejected row does not hide a valid timestamp.
+	stamp := time.Date(2026, 7, 5, 8, 30, 0, 0, time.FixedZone("UTC+02", 2*60*60))
+	// Cover both an invalid header and an invalid row.
+	for _, tc := range []struct {
+		name  string          // The subtest name.
+		event tstrading.Event // The event to format.
+		want  string          // The text that must remain visible.
+	}{
+		{"invalid header", tstrading.Event{Name: "bad\x00header", Time: stamp}, "<error>"},
+		{"invalid row", tstrading.Event{Name: "Release", Time: stamp, Source: "bad\x00source"}, "2026-07-05T08:30:00+02:00"},
+	} {
+		// Check each rendering independently.
+		t.Run(tc.name, func(t *testing.T) {
+			// Render the event through its public display API.
+			got := tc.event.String()
+			// Require the expected text and reject the invalid row label.
+			if !strings.Contains(got, tc.want) || strings.Contains(got, "Source") {
+				// Include the rendering to show what was retained.
+				t.Errorf("String() = %q, want text %q and no Source row", got, tc.want)
+			}
+		})
 	}
 }
 
-// TestNearEqualNil tests the NearEqual method of the Event struct with nil events.
+// TestNearEqual checks identity, time, precision, and optional measurement comparison.
+func TestNearEqual(t *testing.T) {
+	// Express the same instant in another offset.
+	shifted := evNfp.Time.In(time.FixedZone("UTC+02", 2*60*60))
+	// Use an exactly representable half-unit boundary at precision zero.
+	for _, tc := range []struct {
+		name   string   // The subtest name.
+		actual *float64 // The substituted actual value.
+		want   bool     // Whether the events should compare equal.
+	}{
+		{"equal values", lpstats.PtrFloat(200.0), true},
+		{"exactly at tolerance", lpstats.PtrFloat(200.5), true},
+		{"missing actual", nil, false},
+		{"outside tolerance", lpstats.PtrFloat(200.75), false},
+	} {
+		// Run each comparison independently.
+		t.Run(tc.name, func(t *testing.T) {
+			// Copy the fixture before substituting comparison fields.
+			other := *evNfp
+			// Give the copy a different database ID.
+			other.ID = 99
+			// Give the copy a different source UID.
+			other.ExternalUID = "different"
+			// Retain the same instant with another offset.
+			other.Time = shifted
+			// Replace the pointer without changing its original target.
+			other.Actual = tc.actual
+			// Compare both directions to verify symmetry.
+			forward, reverse := evNfp.NearEqual(&other), other.NearEqual(evNfp)
+			// Check both results against the same expectation.
+			if forward != tc.want || reverse != tc.want {
+				// Report which direction differed from the expectation.
+				t.Errorf("NearEqual() forward = %t, reverse = %t; want %t in both directions", forward, reverse, tc.want)
+			}
+		})
+	}
+}
+
+// TestNearEqualNil1 checks that a nil event never compares equal.
 func TestNearEqualNil1(t *testing.T) {
 	// Define a sample event for testing purposes
 	ev1 := evNfp
@@ -224,7 +271,97 @@ func TestGenerateDocID(t *testing.T) {
 	}
 }
 
-// TestGenerateDocIDNil tests the GenerateDocID method of the Event struct with a nil event.
+// TestGenerateDocIDEncoding checks the exact key format for ambiguous and non-ASCII fields.
+func TestGenerateDocIDEncoding(t *testing.T) {
+	// Use a fixed whole-second timestamp for fallback keys.
+	stamp := time.Date(2026, 7, 5, 8, 30, 0, 0, time.UTC)
+	// Include both sides of each former delimiter collision and check byte counts.
+	for _, tc := range []struct {
+		name  string          // The subtest name.
+		event tstrading.Event // The input to GenerateDocID.
+		key   string          // The expected bytes before hashing.
+	}{
+		{"UID contains delimiter", tstrading.Event{ExternalUID: "vendor|123", Source: "feed"}, "tstrading:docid:v2:uid:10:vendor|1234:feed"},
+		{"source contains delimiter", tstrading.Event{ExternalUID: "vendor", Source: "123|feed"}, "tstrading:docid:v2:uid:6:vendor8:123|feed"},
+		{"country contains delimiter", tstrading.Event{Time: stamp, Country: "US|GDP", Name: "Growth"}, "tstrading:docid:v2:fallback:20:2026-07-05T08:30:00Z6:US|GDP6:Growth"},
+		{"name contains delimiter", tstrading.Event{Time: stamp, Country: "US", Name: "GDP|Growth"}, "tstrading:docid:v2:fallback:20:2026-07-05T08:30:00Z2:US10:GDP|Growth"},
+		{"Unicode UID and empty source", tstrading.Event{ExternalUID: "é:日"}, "tstrading:docid:v2:uid:6:é:日0:"},
+		{"empty country and Unicode name", tstrading.Event{Time: stamp, Name: "日"}, "tstrading:docid:v2:fallback:20:2026-07-05T08:30:00Z0:3:日"},
+	} {
+		// Check each input independently through the public API.
+		t.Run(tc.name, func(t *testing.T) {
+			// Hash the explicit key without relying on the production encoder.
+			hash := sha256.Sum256([]byte(tc.key))
+			// Format the expected digest in lowercase hex.
+			want := hex.EncodeToString(hash[:])
+			// Generate the actual document ID.
+			got, err := tc.event.GenerateDocID()
+			// Stop if the event could not be hashed.
+			if err != nil {
+				// Report the unexpected operation error.
+				t.Fatal(tserr.NilExpected(&tserr.NilExpectedArgs{Op: "GenerateDocID", Err: err}))
+			}
+			// Check that the event hashed to its specific expected digest.
+			if got != want {
+				// Report the mismatch against the independent vector.
+				t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "DocID", Actual: got, Want: want}))
+			}
+		})
+	}
+}
+
+// TestGenerateDocIDIdentity checks which event changes affect each document ID scheme.
+func TestGenerateDocIDIdentity(t *testing.T) {
+	// Use timestamp variations that distinguish UTC normalization from second truncation.
+	stamp := evNfp.Time
+	// Keep the same instant while changing its offset.
+	shifted := stamp.In(time.FixedZone("UTC+02", 2*60*60))
+	// Exercise both key formats with the same base fields.
+	for _, tc := range []struct {
+		name   string    // The subtest name.
+		uid    string    // The external UID, if present.
+		time   time.Time // The modified event time.
+		source string    // The modified event source.
+		same   bool      // Whether the ID should remain unchanged.
+	}{
+		{"UID survives rescheduling", "uid", stamp.Add(time.Hour), evNfp.Source, true},
+		{"UID is scoped to source", "uid", stamp, "other source", false},
+		{"fallback uses UTC", "", shifted, evNfp.Source, true},
+		{"fallback ignores fractional seconds", "", stamp.Add(time.Nanosecond), evNfp.Source, true},
+		{"fallback uses whole seconds", "", stamp.Add(time.Second), evNfp.Source, false},
+	} {
+		// Compare the original and changed key for this case.
+		t.Run(tc.name, func(t *testing.T) {
+			// Copy the fixture to avoid altering the golden test inputs.
+			original := *evNfp
+			// Choose the identity scheme for this case.
+			original.ExternalUID = tc.uid
+			// Generate the original ID.
+			before, err := original.GenerateDocID()
+			// Stop if the original ID cannot be generated.
+			if err != nil {
+				// Report the unexpected error.
+				t.Fatal(tserr.NilExpected(&tserr.NilExpectedArgs{Op: "original GenerateDocID", Err: err}))
+			}
+			// Change the fields under test.
+			original.Time, original.Source = tc.time, tc.source
+			// Generate the ID with the changed fields.
+			after, err := original.GenerateDocID()
+			// Stop if the changed ID cannot be generated.
+			if err != nil {
+				// Report the unexpected error.
+				t.Fatal(tserr.NilExpected(&tserr.NilExpectedArgs{Op: "changed GenerateDocID", Err: err}))
+			}
+			// Compare the two digests according to the key contract.
+			if (before == after) != tc.same {
+				// Report both digests for an unexpected comparison.
+				t.Errorf("GenerateDocID() before = %q, after = %q; want equality %t", before, after, tc.same)
+			}
+		})
+	}
+}
+
+// TestGenerateDocIDNil checks the empty ID and error for a nil event.
 func TestGenerateDocIDNil(t *testing.T) {
 	// Create a nil event
 	var ev *tstrading.Event = nil
@@ -244,24 +381,31 @@ func TestGenerateDocIDNil(t *testing.T) {
 	}
 }
 
+// TestNewPeriodForDate checks inclusive UTC bounds for the input's calendar date.
 func TestNewPeriodForDate(t *testing.T) {
-	// Create a new period for the current date
-	p := tstrading.NewPeriodForDate(time.Now())
-	// Check if the period has the correct start and end times
-	if p.From.Year() != time.Now().Year() ||
-		p.From.Month() != time.Now().Month() ||
-		p.From.Day() != time.Now().Day() ||
-		p.From.Hour() != 0 ||
-		p.From.Minute() != 0 ||
-		p.From.Second() != 0 ||
-		p.From.Nanosecond() != 0 ||
-		p.To.Year() != time.Now().Year() ||
-		p.To.Month() != time.Now().Month() ||
-		p.To.Day() != time.Now().Day() ||
-		p.To.Hour() != 23 ||
-		p.To.Minute() != 59 ||
-		p.To.Second() != 59 ||
-		p.To.Nanosecond() != 999999999 {
-		t.Fatal(tserr.Equal(&tserr.EqualArgs{X: "TODO", Y: "Period{From:2026-07-05 00:00:00 +0000 UTC, To:2026-07-06 23:59:59.999999999 +0000 UTC}"}))
+	// Test a leap day and offsets whose UTC instants fall on adjacent dates.
+	for _, tc := range []struct {
+		name string    // The subtest name.
+		date time.Time // The time whose local date determines the period.
+		from time.Time // The expected inclusive UTC start.
+		to   time.Time // The expected inclusive UTC end.
+	}{
+		{"UTC leap day", time.Date(2024, 2, 29, 12, 0, 0, 0, time.UTC),
+			time.Date(2024, 2, 29, 0, 0, 0, 0, time.UTC), time.Date(2024, 2, 29, 23, 59, 59, 999999999, time.UTC)},
+		{"positive offset", time.Date(2026, 1, 1, 1, 0, 0, 0, time.FixedZone("UTC+02", 2*60*60)),
+			time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 1, 1, 23, 59, 59, 999999999, time.UTC)},
+		{"negative offset", time.Date(2026, 12, 31, 23, 0, 0, 0, time.FixedZone("UTC-02", -2*60*60)),
+			time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 31, 23, 59, 59, 999999999, time.UTC)},
+	} {
+		// Check each input date independently.
+		t.Run(tc.name, func(t *testing.T) {
+			// Construct the period from the fixed input.
+			got := tstrading.NewPeriodForDate(tc.date)
+			// Compare both instants and their location using time.Time's equality operator.
+			if got == nil || got.From != tc.from || got.To != tc.to {
+				// Report the complete range if either bound differs.
+				t.Errorf("NewPeriodForDate(%v) = %+v, want %+v", tc.date, got, &tstrading.Period{From: tc.from, To: tc.to})
+			}
+		})
 	}
 }
