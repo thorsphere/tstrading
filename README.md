@@ -1,13 +1,51 @@
 # tstrading
 
-[![PkgGoDev](https://pkg.go.dev/badge/mod/github.com/thorsphere/tstrading)](https://pkg.go.dev/mod/github.com/thorsphere/tstrading)
+[![Go Reference](https://pkg.go.dev/badge/github.com/thorsphere/tstrading.svg)](https://pkg.go.dev/github.com/thorsphere/tstrading)
 ![GitHub go.mod Go version](https://img.shields.io/github/go-mod/go-version/thorsphere/tstrading)
 ![GitHub release (latest by date)](https://img.shields.io/github/v/release/thorsphere/tstrading)
 ![GitHub Top Language](https://img.shields.io/github/languages/top/thorsphere/tstrading)
 [![CodeFactor](https://www.codefactor.io/repository/github/thorsphere/tstrading/badge)](https://www.codefactor.io/repository/github/thorsphere/tstrading)
 ![OSS Lifecycle](https://img.shields.io/osslifecycle/thorsphere/tstrading)
 
-A Go package providing domain types and data models for trading. It focuses on economic calendar events, their impact levels, and time periods, with support for formatting, comparison, and NoSQL document‑ID generation.
+A Go library for modeling economic calendar events, market impact levels, and date ranges. Use it to format events for display, compare event updates, and generate deterministic document IDs.
+
+## Quick start
+
+From your Go module, use a toolchain that meets the minimum version in [`go.mod`](go.mod), then run:
+
+```sh
+go get github.com/thorsphere/tstrading
+```
+
+```go
+package main
+
+import (
+    "fmt"
+    "log"
+    "time"
+
+    "github.com/thorsphere/tstrading"
+)
+
+func main() {
+    event := tstrading.Event{
+        ExternalUID: "jobs-2026-07",
+        Name:        "Non-Farm Payrolls",
+        Time:        time.Date(2026, time.July, 2, 12, 30, 0, 0, time.UTC),
+        Country:     "US",
+        Impact:      tstrading.ImpactHigh,
+        Source:      "example-feed",
+    }
+
+    id, err := event.GenerateDocID()
+    if err != nil {
+        log.Fatal(err)
+    }
+    fmt.Println(id)
+    fmt.Println(&event)
+}
+```
 
 ## Types
 
@@ -39,9 +77,12 @@ type Event struct {
 ```
 
 **Key methods:**
-- `String() string` – returns a formatted table string; handles nil receiver gracefully. Rows with nil values are omitted.
-- `NearEqual(other *Event) bool` – compares two events for near‑equality (excluding the `ID` and `ExternalUID` fields). Float comparisons use a precision‑based tolerance (half of the smallest displayable unit). Pointer fields (`Unit`, `Currency`, float pointers) are compared nil‑safely.
-- `GenerateDocID() (string, error)` – produces a deterministic, URL‑safe document ID using SHA‑256. When `ExternalUID` is set, the ID is derived from `ExternalUID|Source`, making it stable across event reschedules. Otherwise, it falls back to `Time|Country|Name`.
+
+- `String() string` returns a formatted table, or `"<nil>"` for a nil receiver. It preserves the timestamp's offset, omits nil numeric rows, and displays percentages with one decimal place.
+- `NearEqual(other *Event) bool` ignores `ID` and `ExternalUID`, compares timestamps by instant, and returns `false` if either event is nil. Float pointers are compared with a tolerance of half a unit at the event's `Precision`; `Unit` and `Currency` are compared safely even when nil.
+- `GenerateDocID() (string, error)` returns a lowercase SHA-256 hex digest, or an error for a nil receiver. When `ExternalUID` is set, the key starts with `tstrading:docid:v1:uid:` and uses `ExternalUID` and `Source`, so rescheduling does not change the ID as long as both stay the same. Otherwise, the key starts with `tstrading:docid:v1:fallback:` and uses `Time` (UTC, whole seconds), `Country`, and `Name`, so rescheduling to a different second changes the ID. Each field is encoded as its decimal byte length, a colon, and its raw bytes. Treat changes to the key format as a migration if you persist these IDs.
+
+In JSON, nil pointer fields are encoded as `null`, and `Impact` is encoded as a number rather than a display label.
 
 ### `Period`
 
@@ -55,7 +96,8 @@ type Period struct {
 ```
 
 **Constructor:**
-- `NewPeriodForDate(date time.Time) *Period` – creates a `Period` covering the full day in UTC (00:00:00 – 23:59:59.999999999).
+
+- `NewPeriodForDate(date time.Time) *Period` uses the calendar date in `date`'s location, then returns inclusive UTC bounds for that same date: `00:00:00` through `23:59:59.999999999`. For example, July 2 at `00:30` in UTC+02:00 yields July 2 UTC bounds, even though the input instant falls on July 1 in UTC.
 
 ### `ImpactLevel`
 
@@ -92,21 +134,15 @@ const (
 
 ## ⚖️ License & Commercial Usage
 
-Copyright (c) 2026 thorsphere. All rights reserved.
+Required Notice: Copyright (c) 2026 thorsphere (https://thorsphere.com)
 
-This project is licensed under the **Functional Source License v1.1 (FSL-1.1-ALv2)**. 
-
-* The use, modification, and redistribution of this Go package is completely free for private, educational, non-commercial, and internal purposes. 
-* If you are a company or institution looking to use this package in a commercial product, service, or business environment, you must secure a commercial license.
-* Each version of this software automatically converts to the fully open-source Apache License, Version 2.0 on the second anniversary of its release.
-
-For full details, please see the [LICENSE](LICENSE.md) file.
+This project is publicly available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md) (`PolyForm-Noncommercial-1.0.0`). That license permits noncommercial purposes and certain uses by qualifying organizations. If your intended use is not permitted by the public license, contact thorsphere for a separate license.
 
 ### 💼 Commercial Licensing & Inquiries
 
-To purchase a commercial license or discuss support options, please reach out directly:
+To purchase a commercial license or discuss custom terms, please reach out directly:
 
-* 📩 **Contact:** business at thorsphere dot com
-* 💬 **Response Time:** Usually within a couple of business days.
+- 📩 **Contact:** business at thorsphere dot com
+- 💬 **Response Time:** Usually within a couple of business days.
 
 *Please include your company name and a brief overview of your use case so I can provide the right licensing details.*
