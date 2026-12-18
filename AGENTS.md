@@ -14,9 +14,9 @@ the [package comment](event.go) and [README](README.md) for API usage.
 ## Contract
 
 - **Document IDs:** `Event.GenerateDocID` returns the lowercase SHA-256 hex
-  digest of a versioned key. `tstrading:docid:v2:uid:` precedes `ExternalUID`
+  digest of a versioned key. `tstrading:docid:v1:uid:` precedes `ExternalUID`
   and `Source` when `ExternalUID` is set. Otherwise,
-  `tstrading:docid:v2:fallback:` precedes `Time`, `Country`, and `Name`, with
+  `tstrading:docid:v1:fallback:` precedes `Time`, `Country`, and `Name`, with
   `Time` formatted in UTC using `time.RFC3339` (no fractional seconds).
   Encode each field as its decimal byte length, a colon, and its raw bytes.
   The UID-based ID survives rescheduling if the source stays the same. Treat
