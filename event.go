@@ -1,18 +1,20 @@
+// Required Notice: Copyright (c) 2026 thorsphere (https://thorsphere.com)
+//
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Use is governed by the PolyForm Noncommercial License 1.0.0 that can be
+// found in the LICENSE.md file. Any use not permitted by the license requires a separate license.
+
 // Package tstrading provides domain types and data models for trading.
 // It focuses on economic calendar events, their impact levels, and time periods,
 // with support for formatting, comparison, and NoSQL document-ID generation.
-//
-// Copyright (c) 2026 thorsphere.
-// All Rights Reserved. Use is governed by the Functional Source License v1.1
-// (FSL-1.1-ALv2) that can be found in the LICENSE file.
 package tstrading
 
-// Import standard library packages, tserr, tstable, and lpstats for utility functions.
+// Import packages.
 import (
 	"crypto/sha256" // sha256 for hashing event details to generate a unique document ID for NoSQL databases
 	"encoding/hex"  // hex for encoding the hash output as a hexadecimal string
-	"fmt"           // fmt for string formatting
 	"math"          // math for mathematical functions
+	"strconv"       // strconv for encoding identity field lengths in decimal
 	"strings"       // strings for string manipulation
 	"time"          // time for handling event timestamps and periods
 
@@ -28,7 +30,7 @@ type Event struct {
 	ExternalUID string      `json:"external_uid"` // External unique identifier for the event.
 	Name        string      `json:"name"`         // Name of the economic event, e.g., "Non-Farm Payrolls", "GDP Growth Rate"
 	Description string      `json:"description"`  // Description of the economic event, e.g., "GDP growth rate is the annual percentage change in gross domestic product (GDP)."
-	Time        time.Time   `json:"time"`         // Date and time of the event in UTC, when the data is released or expected to be released
+	Time        time.Time   `json:"time"`         // Release or expected release time; display preserves its offset.
 	Country     string      `json:"country"`      // ISO 3166-1 alpha-2 two-letter country code
 	Currency    *string     `json:"currency"`     // Currency of the values, e.g., "USD", "EUR", "JPY". Pointer because it can be nil if the value is not yet released
 	Actual      *float64    `json:"actual"`       // Pointer, because it can be nil if the value is not yet released
@@ -50,13 +52,12 @@ type Period struct {
 	To   time.Time // End date and time of the period
 }
 
-// NewPeriodForDate creates a Period that spans the entire given date (00:00:00 to 23:59:59) in UTC.
+// NewPeriodForDate returns inclusive UTC bounds for the calendar date in date's location.
+// It uses the date's year, month, and day without first converting its instant to UTC.
 func NewPeriodForDate(date time.Time) *Period {
-	// Normalize the input date to the start of the day in UTC
+	// Construct UTC midnight from the input's calendar date.
 	startOfDay := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, time.UTC)
-	// The end of the day is calculated by adding one day to the start of the day and
-	// then subtracting one nanosecond to get the last moment of the specified date.
-	// Calculate the end of the day by adding 24 hours and subtracting a nanosecond to get 23:59:59.999999999
+	// Use the last nanosecond before the next UTC midnight.
 	endOfDay := startOfDay.AddDate(0, 0, 1).Add(-time.Nanosecond)
 	// Return a new Period struct with the calculated start and end times for the specified date
 	return &Period{From: startOfDay, To: endOfDay}
@@ -108,49 +109,80 @@ func (ev *Event) fmtPct(value *float64) string {
 	return b.String()
 }
 
-// String returns a formatted string representation of the Event.
+// String returns a formatted table for ev, or "<nil>" if ev is nil.
+// It returns "<error>" if the table cannot be initialized or configured.
+// Rows with nil numeric values or text rejected by the table formatter are omitted.
 func (ev *Event) String() string {
+	// Handle a nil receiver before reading its fields.
 	if ev == nil {
+		// Preserve the nil string representation.
 		return "<nil>"
 	}
-	// Create a new table
+	// Use the event name as the value column header.
 	tbl, err := tstable.New([]string{"Event", ev.Name})
-	// If there is an error, return an empty string
+	// Reject an invalid header.
 	if err != nil {
+		// Preserve the formatting error marker.
 		return "<error>"
 	}
-	// Add the event details to the table
-	tbl.AddRow([]string{"Country", ev.Country})
-	tbl.AddRow([]string{"Time", ev.Time.Format(time.RFC3339)})
-	tbl.AddRow([]string{"Impact", ev.Impact.String()})
-	addRowIfVal(tbl, "Actual", ev.Actual, ev.fmtVal)
-	addRowIfVal(tbl, "Estimate", ev.Estimate, ev.fmtVal)
-	addRowIfVal(tbl, "Previous", ev.Previous, ev.fmtVal)
-	addRowIfVal(tbl, "Surprise", ev.Surprise, ev.fmtVal)
-	addRowIfVal(tbl, "Surprise in %", ev.SurprisePct, ev.fmtPct)
-	addRowIfVal(tbl, "Change", ev.Change, ev.fmtVal)
-	addRowIfVal(tbl, "Change in %", ev.ChangePct, ev.fmtPct)
-	tbl.AddRow([]string{"Description", ev.Description})
-	tbl.AddRow([]string{"Source", ev.Source})
-	tbl.SetMultiline(ev.Name)
-	tbl.SetMultilineWidth(30)
-	// Return the formatted table as a string
+	// Enable wrapping for the column selected by the event name.
+	if err := tbl.SetMultiline(ev.Name); err != nil {
+		// Report a table setup failure.
+		return "<error>"
+	}
+	// Preserve the existing wrap width.
+	if err := tbl.SetMultilineWidth(30); err != nil {
+		// Report a table setup failure.
+		return "<error>"
+	}
+	// Keep the display best-effort without losing the other rows when one is rejected.
+	addRow := func(label, value string) {
+		// Check whether the formatter accepted the row.
+		if err := tbl.AddRow([]string{label, value}); err != nil {
+			// Skip the rejected row and continue formatting the event.
+			return
+		}
+	}
+	// Include optional measurements only when present.
+	addValueRow := func(label string, value *float64, format func(*float64) string) {
+		// Omit rows for unreleased values.
+		if value == nil {
+			// Leave the table unchanged.
+			return
+		}
+		// Format and append the measurement.
+		addRow(label, format(value))
+	}
+	// Show the country first.
+	addRow("Country", ev.Country)
+	// Preserve the event timestamp's offset.
+	addRow("Time", ev.Time.Format(time.RFC3339))
+	// Show the impact label rather than its numeric value.
+	addRow("Impact", ev.Impact.String())
+	// Show released results before comparisons with estimates and prior values.
+	addValueRow("Actual", ev.Actual, ev.fmtVal)
+	// Show the estimate before the previous value.
+	addValueRow("Estimate", ev.Estimate, ev.fmtVal)
+	// Show the previous value before derived statistics.
+	addValueRow("Previous", ev.Previous, ev.fmtVal)
+	// Show surprise in the event's units.
+	addValueRow("Surprise", ev.Surprise, ev.fmtVal)
+	// Follow the absolute surprise with its percentage.
+	addValueRow("Surprise in %", ev.SurprisePct, ev.fmtPct)
+	// Show change in the event's units.
+	addValueRow("Change", ev.Change, ev.fmtVal)
+	// Follow the absolute change with its percentage.
+	addValueRow("Change in %", ev.ChangePct, ev.fmtPct)
+	// Show the explanatory text after the measurements.
+	addRow("Description", ev.Description)
+	// Close with the source attribution.
+	addRow("Source", ev.Source)
+	// Render the accepted rows in insertion order.
 	return tbl.String()
 }
 
-// addRowIfVal adds a row to the table with the label and formatted value if the value is not nil.
-func addRowIfVal(tbl *tstable.Table, label string, val *float64, f func(*float64) string) {
-	// If the value is not nil, add a row to the table with the label and formatted value
-	if val != nil {
-		// Add a row to the table with the label and formatted value
-		tbl.AddRow([]string{label, f(val)})
-	}
-}
-
-// NearEqual compares two Event instances for near-equality, taking into account all fields including
-// the pointer fields for Actual, Estimate, and Previous. It does not compare the ID field,
-// as it is expected to be set by the database and may not be the same for two events that are otherwise identical.
-// It returns true if all fields are equal, and false otherwise.
+// NearEqual reports whether ev and other are non-nil and match apart from ID and ExternalUID.
+// It compares times by instant and uses a tolerance of 0.5 × 10^(-Precision) for every numeric pointer field.
 func (ev *Event) NearEqual(other *Event) bool {
 	// Check if one of the events is nil
 	if ev == nil || other == nil {
@@ -178,25 +210,50 @@ func (ev *Event) NearEqual(other *Event) bool {
 		ev.Source == other.Source
 }
 
-// GenerateDocID creates a deterministic, safe, unique document ID for NoSQL databases (like Firestore)
-// based on the event's Time, Country, and Name.
+// GenerateDocID returns the lowercase SHA-256 hex digest of the event's identity key.
+// The key begins with "tstrading:docid:v2:uid:" and encodes ExternalUID and Source
+// when ExternalUID is set. Otherwise it begins with "tstrading:docid:v2:fallback:"
+// and encodes Time, Country, and Name. Each field is encoded as its decimal byte
+// length, a colon, and its raw bytes, so separators inside fields are unambiguous.
+// In the fallback key, Time is formatted in UTC as time.RFC3339 without fractional seconds.
+// GenerateDocID returns an error if ev is nil.
 func (ev *Event) GenerateDocID() (string, error) {
 	// Check if the event is nil
 	if ev == nil {
 		// Return an error if the event is nil
 		return "", tserr.NilPtr()
 	}
+	// Select the identity scheme according to whether a source UID is available.
 	var key string
+	// Prefer the UID-based key when present.
 	if ev.ExternalUID != "" {
-		// External UID is stable across reschedules — trust it as the identity
-		key = fmt.Sprintf("%s|%s", ev.ExternalUID, ev.Source)
+		// Scope the UID to its source without including the release time.
+		key = encodeDocIDKey("tstrading:docid:v1:uid:", ev.ExternalUID, ev.Source)
 	} else {
-		// Fallback to the scheme for events without a source UID
-		// Concatenate the fields that make an event unique
-		key = fmt.Sprintf("%s|%s|%s", ev.Time.UTC().Format(time.RFC3339), ev.Country, ev.Name)
+		// Retain whole-second UTC timestamps for events without a source UID.
+		key = encodeDocIDKey("tstrading:docid:v1:fallback:", ev.Time.UTC().Format(time.RFC3339), ev.Country, ev.Name)
 	}
 	// Hash the string to ensure it is URL-safe and of predictable length
 	hash := sha256.Sum256([]byte(key))
 	// Encode the hash as a hexadecimal string to use as the document ID and nil to indicate success
 	return hex.EncodeToString(hash[:]), nil
+}
+
+// encodeDocIDKey returns a key with the given prefix and an unambiguous encoding of fields.
+func encodeDocIDKey(prefix string, fields ...string) string {
+	// Build the key in field order.
+	var key strings.Builder
+	// Start with the version and identity scheme.
+	key.WriteString(prefix)
+	// Encode each field, including empty strings.
+	for _, field := range fields {
+		// Record the byte count, not the number of Unicode code points.
+		key.WriteString(strconv.Itoa(len(field)))
+		// Separate the decimal count from the field bytes.
+		key.WriteString(":")
+		// Append exactly the bytes counted above.
+		key.WriteString(field)
+	}
+	// Return the complete hash input.
+	return key.String()
 }
