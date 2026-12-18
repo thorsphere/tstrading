@@ -211,8 +211,8 @@ func (ev *Event) NearEqual(other *Event) bool {
 }
 
 // GenerateDocID returns the lowercase SHA-256 hex digest of the event's identity key.
-// The key begins with "tstrading:docid:v2:uid:" and encodes ExternalUID and Source
-// when ExternalUID is set. Otherwise it begins with "tstrading:docid:v2:fallback:"
+// The key begins with "tstrading:docid:v1:uid:" and encodes ExternalUID and Source
+// when ExternalUID is set. Otherwise it begins with "tstrading:docid:v1:fallback:"
 // and encodes Time, Country, and Name. Each field is encoded as its decimal byte
 // length, a colon, and its raw bytes, so separators inside fields are unambiguous.
 // In the fallback key, Time is formatted in UTC as time.RFC3339 without fractional seconds.
